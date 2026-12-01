@@ -19,6 +19,7 @@ import html
 import json
 import random
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -538,19 +539,70 @@ def print_event(event):
     print(event["message"])
 
 
-def launch(p, headless, notify=print_event):
-    """Use the installed Chrome, then Edge (always there on Windows), then Playwright's Chromium."""
+# Browsers a check can run in. "auto" is Chrome, then Edge, then Safari's engine.
+BROWSERS = {"auto": "Automatic", "chrome": "Chrome", "msedge": "Microsoft Edge",
+            "safari": "Safari"}
+
+
+class BrowserUnavailable(Exception):
+    """The chosen browser isn't installed and can't be set up. The message is for people."""
+
+
+def install_webkit(notify=print_event):
+    """Downloads Playwright's WebKit (Safari's engine) once, into Playwright's usual cache.
+    Uses the Node driver that ships inside the playwright package, so it also works in
+    the desktop app's bundled server, which has no `playwright` command."""
+    from playwright._impl._driver import compute_driver_executable, get_driver_env
+    driver = compute_driver_executable()
+    cmd = [*driver] if isinstance(driver, (tuple, list)) else [str(driver)]
+    notify({"type": "info", "message": "Setting up Safari for its first check. This downloads "
+                                       "about 70 MB and only happens once."})
+    kwargs = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x0800_0000  # CREATE_NO_WINDOW
+    done = subprocess.run([*cmd, "install", "webkit"], env=get_driver_env(),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          **kwargs)
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()[-1:] or [""]
+        raise BrowserUnavailable("Safari couldn't be set up. Check your internet connection "
+                                 f"and try again. {detail[0]}".strip())
+
+
+def launch_safari(p, headless, notify=print_event):
+    """Safari itself can't be driven the way a check needs (the CAPTCHA has to be solved in
+    the window, and Google's links are read as they redirect), so this is Playwright's
+    WebKit: the engine inside Safari, with Safari's identity, on Mac and Windows alike."""
+    try:
+        return p.webkit.launch(headless=headless)
+    except PWError as exc:
+        if "Executable doesn't exist" not in str(exc) and "playwright install" not in str(exc):
+            raise
+    install_webkit(notify)
+    return p.webkit.launch(headless=headless)
+
+
+def launch(p, headless, notify=print_event, browser="auto"):
+    """Starts the chosen browser. Returns (browser, name shown to people)."""
+    if browser == "safari":
+        return launch_safari(p, headless, notify), BROWSERS["safari"]
+    if browser in ("chrome", "msedge"):
+        try:
+            return p.chromium.launch(channel=browser, headless=headless), BROWSERS[browser]
+        except PWError:
+            raise BrowserUnavailable(f"{BROWSERS[browser]} isn't installed on this computer. "
+                                     "Install it, or choose another browser.") from None
+    # Automatic: the installed Chrome, then Edge, then Safari's engine.
     for channel in ("chrome", "msedge"):
         try:
-            browser = p.chromium.launch(channel=channel, headless=headless)
+            launched = p.chromium.launch(channel=channel, headless=headless)
         except PWError:
             continue
         if channel == "msedge":
             notify({"type": "info", "message": "Chrome wasn't found, so Microsoft Edge is being used."})
-        return browser
-    notify({"type": "info",
-            "message": "Chrome and Edge weren't found, so the bundled Chromium browser is being used."})
-    return p.chromium.launch(headless=headless)
+        return launched, BROWSERS[channel]
+    notify({"type": "info", "message": "Chrome and Edge weren't found, so Safari is being used."})
+    return launch_safari(p, headless, notify), BROWSERS["safari"]
 
 
 # ---------------------------------------------------------------------------
@@ -559,7 +611,7 @@ def launch(p, headless, notify=print_event):
 
 DEFAULTS = dict(google_domain="www.google.co.uk", gl="uk", hl="en", locale="en-GB",
                 min_delay=20.0, max_delay=40.0, headless=False, depth=10,
-                keep_captcha_pass=True)
+                keep_captcha_pass=True, browser="auto")
 
 
 def make_options(**overrides):
@@ -616,7 +668,17 @@ def run_checks(keywords, domain, opts, history_path, notify=print_event, stop_ev
             "message": f"Checking {total} keyword{'s' if total != 1 else ''}."})
 
     with sync_playwright() as p:
-        browser = launch(p, opts.headless, notify)
+        try:
+            browser, browser_name = launch(p, opts.headless, notify,
+                                           getattr(opts, "browser", "auto"))
+        except Exception:
+            # Nothing was checked: drop the empty run so it doesn't clutter the history.
+            history["runs"].remove(run)
+            save_history(history_path, history)
+            raise
+        run["settings"]["browser"] = browser_name
+        notify({"type": "browser", "browser": browser_name,
+                "message": f"Using {browser_name}."})
         # Carried between keywords (see check_keyword), unless every session must be
         # completely separate, in which case Google asks for a CAPTCHA more often.
         google_cookies = [] if opts.keep_captcha_pass else None
@@ -684,6 +746,9 @@ def parse_args():
     ap.add_argument("--no-captcha-pass", dest="keep_captcha_pass", action="store_false",
                     help="Don't carry Google's CAPTCHA pass between keywords, so every "
                          "session is completely separate (expect more CAPTCHAs)")
+    ap.add_argument("--browser", choices=list(BROWSERS), default=DEFAULTS["browser"],
+                    help="Browser to search in: chrome, msedge, safari (Safari's engine, "
+                         "downloaded on first use) or auto (Chrome, then Edge, then Safari)")
     ap.add_argument("--out-dir", default=str(HERE / "results"))
     ap.add_argument("--rebuild-dashboard", action="store_true",
                     help="Regenerate a static dashboard.html from saved results and exit")
@@ -707,13 +772,16 @@ def main():
             sys.exit("The keywords file is empty.")
         opts = make_options(google_domain=args.google_domain, gl=args.gl, hl=args.hl,
                             min_delay=args.min_delay, max_delay=args.max_delay,
-                            headless=args.headless, keep_captcha_pass=args.keep_captcha_pass)
+                            headless=args.headless, keep_captcha_pass=args.keep_captcha_pass,
+                            browser=args.browser)
         stop = threading.Event()
         try:
             run_checks(keywords, args.domain, opts, history_path,
                        notify=print_event, stop_event=stop)
         except KeyboardInterrupt:
             print("\nStopped early. Keywords checked so far are saved.")
+        except BrowserUnavailable as exc:
+            sys.exit(str(exc))
 
     print(f"Dashboard written to {write_dashboard(out_dir, load_history(history_path))}")
 

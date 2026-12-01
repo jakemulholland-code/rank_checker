@@ -1,6 +1,6 @@
 [package]
 name = "rank-checker"
-version = "0.1.1"
+version = "0.2.0"
 description = "Rank Checker"
 authors = ["Paramount Digital"]
 edition = "2021"

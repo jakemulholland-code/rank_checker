@@ -1,5 +1,6 @@
-# Builds the Windows installer when a version tag (v*) is pushed and attaches it, with the
-# signed updater files and latest.json, to a draft GitHub Release in this repo.
+# Builds the Windows installer and the macOS app (Apple Silicon and Intel) when a version tag (v*) is
+# pushed and attaches them, with the signed updater files and latest.json, to a draft GitHub
+# Release in this repo. Each platform's job adds its own entry to latest.json.
 # Publish the draft to make it the version the in-app updater offers. The updater can only
 # read releases while this repo is public.
 #
@@ -12,8 +13,20 @@ on:
       - "v*"
 
 jobs:
-  release-windows:
-    runs-on: windows-latest
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: --bundles nsis
+          # macos-latest is Apple Silicon (arm64). "app" is needed for the updater files.
+          - platform: macos-latest
+            args: --bundles app,dmg
+          # Intel Macs. PyInstaller can't cross-build, so this needs a real Intel runner.
+          - platform: macos-15-intel
+            args: --bundles app,dmg
+    runs-on: ${{ matrix.platform }}
     permissions:
       contents: write
     steps:
@@ -46,7 +59,7 @@ jobs:
       - name: Check the server starts
         run: python -c "import app, importer, rank_check"
 
-      - name: Build installer and draft release
+      - name: Build app and draft release
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -56,10 +69,14 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Rank Checker ${{ github.ref_name }}"
           releaseBody: |
-            Download **Rank.Checker_*_x64-setup.exe** below and run it.
-            Windows SmartScreen will warn because the installer is not code-signed: choose More info, then Run anyway.
+            **Windows:** download **Rank.Checker_*_x64-setup.exe** below and run it.
+            SmartScreen will warn because the installer is not code-signed: choose More info, then Run anyway.
+
+            **Mac:** download **Rank.Checker_*_aarch64.dmg** for Apple Silicon (M1 or newer) or **Rank.Checker_*_x64.dmg** for Intel Macs, open it and drag Rank Checker into Applications.
+            The app is not notarised by Apple, so the first time you open it macOS will refuse: open System Settings > Privacy & Security, scroll down and click **Open Anyway** next to Rank Checker.
+
             Once installed, the app updates itself from new releases.
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
-          args: --bundles nsis
+          args: ${{ matrix.args }}

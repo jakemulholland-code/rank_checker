@@ -133,6 +133,9 @@ footer{border-top:1px solid var(--line);padding:1.8rem 2.5rem;display:flex;align
 .pause-row{display:flex;align-items:center;gap:.5rem;font-size:.8rem;color:var(--muted);}
 .run-form .pause-row input[type=number]{width:4.6rem;background:var(--surface2);border:1px solid var(--line2);color:var(--text);font-family:'Sora',sans-serif;font-size:.84rem;font-weight:400;padding:.5rem .6rem;border-radius:9px;outline:none;}
 .run-form .pause-row input[type=number]:focus{border-color:var(--teal);background:#fff;}
+.run-form select.browser-select{width:100%;appearance:none;background:var(--surface2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'><path d='M1 3l4 4 4-4' stroke='%23a3a3a3' stroke-width='1.4' fill='none'/></svg>") no-repeat right .8rem center;border:1px solid var(--line2);color:var(--text);font-family:'Sora',sans-serif;font-size:.84rem;padding:.5rem 2rem .5rem .7rem;border-radius:9px;outline:none;cursor:pointer;}
+.run-form select.browser-select:focus{border-color:var(--teal);background-color:#fff;}
+.browser-note{color:var(--muted);font-size:.7rem;line-height:1.5;margin-top:.35rem;}
 .check-row{display:flex;align-items:flex-start;gap:.55rem;font-size:.78rem;color:var(--ink);font-weight:400;line-height:1.5;cursor:pointer;}
 .check-row input{margin-top:.2rem;accent-color:var(--teal-dark);flex-shrink:0;}
 .check-row small{display:block;color:var(--muted);font-size:.7rem;margin-top:.15rem;}
@@ -640,12 +643,12 @@ function renderRunPanel() {
     const secsLeft = job.wait_until ? Math.max(0, Math.round(job.wait_until - Date.now() / 1000 - state.clockSkew)) : 0;
     let phase;
     if (job.phase === 'captcha') {
-      phase = `<div class="captcha-msg">Google is asking for a CAPTCHA. Switch to the Chrome window, solve it, and the check will carry on by itself.</div>`;
+      phase = `<div class="captcha-msg">Google is asking for a CAPTCHA. Switch to the ${esc(job.browser || 'browser')} window, solve it, and the check will carry on by itself.</div>`;
     } else if (job.phase === 'waiting' && !state.skipping) {
       phase = `<div class="progress-phase"><div class="spinner"></div>Pausing ${secsLeft}s before the next search so Google doesn't block the check.
         <button class="link-btn" id="skip-btn" type="button">Skip the wait</button></div>`;
     } else if (job.phase === 'starting') {
-      phase = `<div class="progress-phase"><div class="spinner"></div>Opening Chrome…</div>`;
+      phase = `<div class="progress-phase"><div class="spinner"></div>Opening ${esc(browserName(state.settings?.browser))}…</div>`;
     } else {
       phase = `<div class="progress-phase"><div class="spinner"></div>Reading Google's results${job.current ? ` for “${esc(job.current)}”` : ''}…</div>`;
     }
@@ -669,6 +672,7 @@ function renderRunPanel() {
     const minVal = $('pause-min') ? $('pause-min').value : (state.settings?.pause_min ?? 20);
     const maxVal = $('pause-max') ? $('pause-max').value : (state.settings?.pause_max ?? 40);
     const keepPass = $('keep-pass') ? $('keep-pass').checked : (state.settings?.keep_captcha_pass ?? true);
+    const browserVal = $('browser-select') ? $('browser-select').value : (state.settings?.browser || 'auto');
     panel.innerHTML = `
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" type="button" data-tab="manual">Type keywords</button>
@@ -697,6 +701,13 @@ function renderRunPanel() {
               seconds
             </div>
           </div>
+          <div>
+            <label class="field-label" for="browser-select">Browser</label>
+            <select id="browser-select" class="browser-select">
+              ${Object.entries(BROWSER_OPTIONS).map(([v, o]) => `<option value="${v}" ${v === browserVal ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+            </select>
+            <div class="browser-note" id="browser-note"></div>
+          </div>
           <label class="check-row">
             <input id="keep-pass" type="checkbox" ${keepPass ? 'checked' : ''} />
             <span>Keep the CAPTCHA pass between keywords
@@ -714,6 +725,7 @@ function renderRunPanel() {
     $('kw-input').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) startRun(); });
     $('domain-input').addEventListener('keydown', e => { if (e.key === 'Enter') startRun(); });
     ['pause-min', 'pause-max'].forEach(id => $(id).addEventListener('input', updateRunButton));
+    $('browser-select').addEventListener('change', updateRunButton);
     renderImport();
     setTab(state.tab);
   }
@@ -747,7 +759,22 @@ function pauseRange() {
   return [lo, hi];
 }
 
+const BROWSER_OPTIONS = {
+  auto:   { label: 'Automatic (Chrome, then Edge)', name: 'Chrome',
+            note: 'Uses Chrome if it is installed, otherwise Microsoft Edge, otherwise Safari.' },
+  chrome: { label: 'Chrome', name: 'Chrome', note: '' },
+  msedge: { label: 'Microsoft Edge', name: 'Edge', note: '' },
+  safari: { label: 'Safari', name: 'Safari',
+            note: 'Uses the engine inside Safari (WebKit), so it also works on Windows. The first check downloads it (about 70 MB).' },
+};
+const browserName = v => (BROWSER_OPTIONS[v] || BROWSER_OPTIONS.auto).name;
 const PAUSE_HINT = 'Shorter pauses are quicker, but Google is more likely to show a CAPTCHA or block the check.';
+
+function browserHint() {
+  const v = $('browser-select') ? $('browser-select').value : 'auto';
+  if ($('browser-note')) $('browser-note').textContent = (BROWSER_OPTIONS[v] || BROWSER_OPTIONS.auto).note;
+  return `A${v === 'msedge' ? 'n' : ''} ${browserName(v)} window opens`;
+}
 
 function updateRunButton() {
   const btn = $('run-btn');
@@ -758,7 +785,7 @@ function updateRunButton() {
     const n = state.imp ? state.imp.selected.size : 0;
     btn.textContent = n ? `Check ${n} keyword${n === 1 ? '' : 's'}` : 'Choose keywords to check';
     btn.disabled = n === 0;
-    $('run-hint').textContent = `Each keyword is checked down to position 20 so it can be compared with Wincher. A Chrome window opens while it runs; leave it open. ${PAUSE_HINT}`;
+    $('run-hint').textContent = `Each keyword is checked down to position 20 so it can be compared with Wincher. ${browserHint()}; leave it open. ${PAUSE_HINT}`;
     if ($('imp-count')) {
       $('imp-count').textContent = n ? `${n} selected, ${minutes(n, 15 + avgPause)}` : 'Nothing selected yet';
     }
@@ -766,7 +793,7 @@ function updateRunButton() {
     const n = keywordList($('kw-input').value).length;
     btn.textContent = 'Run check';
     btn.disabled = false;
-    $('run-hint').textContent = `A Chrome window opens while the check runs. Leave it open. ${PAUSE_HINT}`;
+    $('run-hint').textContent = `${browserHint()} while the check runs. Leave it open. ${PAUSE_HINT}`;
     $('kw-count').textContent = n ? `${n} keyword${n === 1 ? '' : 's'}, ${minutes(n, 5 + avgPause)}` : '';
   }
 }
@@ -959,10 +986,11 @@ async function startRun() {
     }
     const [pauseMin, pauseMax] = pauseRange();
     const keepPass = $('keep-pass').checked;
-    Object.assign(body, { pause_min: pauseMin, pause_max: pauseMax, keep_captcha_pass: keepPass });
+    const browser = $('browser-select').value;
+    Object.assign(body, { pause_min: pauseMin, pause_max: pauseMax, keep_captcha_pass: keepPass, browser });
     await post('/api/run', body);
     state.settings = { keywords: $('kw-input').value, domain, pause_min: pauseMin, pause_max: pauseMax,
-                       keep_captcha_pass: keepPass };
+                       keep_captcha_pass: keepPass, browser };
     state.followLatest = true;
     state.stopping = false;
     state.job = { running: true, phase: 'starting', done: 0, total: keywordList(body.keywords).length };

@@ -20,6 +20,26 @@ THE APP (WINDOWS)
   Exports (client pages, CSVs, Netlify zips) go to your Downloads folder,
   and File Explorer opens to show each one.
 
+THE APP (MAC)
+  From the same release page, download the .dmg for your Mac:
+    - "Rank.Checker_<version>_aarch64.dmg" for Apple Silicon (M1 or newer)
+    - "Rank.Checker_<version>_x64.dmg" for older Intel Macs
+  (Apple menu > About This Mac: "Chip: Apple M..." means Apple Silicon,
+  "Processor: Intel" means Intel.) Open it and drag Rank Checker into
+  Applications.
+
+  The first time you open it, macOS says it can't check the app for
+  malicious software, because it isn't notarised by Apple. Click Done, then
+  open System Settings > Privacy & Security, scroll down and click
+  "Open Anyway" next to Rank Checker. You only need to do this once.
+
+  Like the Windows app, it updates itself from new releases.
+
+  Results are kept in
+  ~/Library/Application Support/uk.co.paramountdigital.rank-checker/results
+  (in Finder, press Cmd+Shift+G and paste that in). Exports go to
+  Downloads and Finder opens to show each one.
+
 WITHOUT THE APP
   Mac:      double-click "Rank Checker.command"
   Windows:  double-click "Rank Checker.bat"
@@ -64,9 +84,15 @@ SHARING WITH A CLIENT
   (shown at the bottom of the page) to open a particular check.
 
 GOOD TO KNOW
-  - A Chrome window opens during a check (Edge if Chrome isn't installed).
-    Leave it open.
-  - If Google shows a CAPTCHA, solve it in that Chrome window and the check
+  - A browser window opens during a check. Leave it open. Choose the
+    browser under "Browser" next to the Run button:
+      Automatic  Chrome, or Edge if Chrome isn't installed, or Safari if
+                 neither is.
+      Chrome / Microsoft Edge  must be installed on the computer.
+      Safari     uses the engine inside Safari (WebKit) rather than your
+                 own Safari, so it works on Windows too. The first Safari
+                 check downloads it (about 70 MB, once).
+  - If Google shows a CAPTCHA, solve it in that browser window and the check
     carries on. If Google blocks the check, wait an hour or so.
   - The check pauses between keywords (20 to 40 seconds by default). You can
     change the pause next to the Run button, or click "Skip the wait" while a
