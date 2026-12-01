@@ -1,11 +1,12 @@
 //! Rank Checker desktop app.
 //!
 //! A thin window around the Python dashboard (`app.py`). On launch it starts the
-//! bundled server (`resources/server/rank-checker-server.exe`, built with PyInstaller)
+//! bundled server (`resources/server/rank-checker-server[.exe]`, built with PyInstaller)
 //! in `--app` mode, waits for the `RANK_CHECKER_URL <url>` line it prints, then points
 //! the window at that address. Results live in the app data folder
-//! (`%APPDATA%\uk.co.paramountdigital.rank-checker\results`). The server stops when the
-//! app closes its stdin.
+//! (`%APPDATA%\uk.co.paramountdigital.rank-checker\results` on Windows,
+//! `~/Library/Application Support/uk.co.paramountdigital.rank-checker/results` on macOS).
+//! The server stops when the app closes its stdin.
 //!
 //! Dev builds (`npm run tauri dev`) run `app.py` from the repo with `.venv`'s Python.
 
@@ -33,8 +34,13 @@ fn is_local(url: &Url) -> bool {
 fn server_command(app: &AppHandle) -> Result<Command, String> {
     let mut cmd = if cfg!(debug_assertions) {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        let venv = repo.join(".venv").join("Scripts").join("python.exe");
-        let mut c = Command::new(if venv.exists() { venv } else { PathBuf::from("python") });
+        let venv = if cfg!(windows) {
+            repo.join(".venv").join("Scripts").join("python.exe")
+        } else {
+            repo.join(".venv").join("bin").join("python")
+        };
+        let fallback = if cfg!(windows) { "python" } else { "python3" };
+        let mut c = Command::new(if venv.exists() { venv } else { PathBuf::from(fallback) });
         c.arg(repo.join("app.py")).current_dir(&repo);
         c
     } else {

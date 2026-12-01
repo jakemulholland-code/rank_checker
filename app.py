@@ -53,7 +53,7 @@ class Job:
     @staticmethod
     def _idle():
         return {"running": False, "run_id": None, "total": 0, "done": 0, "current": None,
-                "phase": "idle", "wait_until": None, "log": [], "error": None}
+                "phase": "idle", "wait_until": None, "log": [], "error": None, "browser": None}
 
     def update(self, event):
         with self.lock:
@@ -61,6 +61,8 @@ class Job:
             kind = event.get("type")
             if kind == "run_start":
                 st.update(run_id=event["run_id"], total=event["total"])
+            elif kind == "browser":
+                st["browser"] = event["browser"]
             elif kind == "keyword_start":
                 st.update(current=event["keyword"], phase="searching", wait_until=None)
             elif kind == "keyword_done":
@@ -95,12 +97,15 @@ def read_json(path, default):
         return default
 
 
-def worker(keywords, domain, depth, reference, pause_min, pause_max, keep_pass):
+def worker(keywords, domain, depth, reference, pause_min, pause_max, keep_pass, browser):
     try:
         opts = rc.make_options(depth=depth, min_delay=pause_min, max_delay=pause_max,
-                               keep_captcha_pass=keep_pass)
+                               keep_captcha_pass=keep_pass, browser=browser)
         rc.run_checks(keywords, domain, opts, HISTORY, notify=JOB.update,
                       stop_event=JOB.stop, reference=reference, skip_event=JOB.skip)
+    except rc.BrowserUnavailable as exc:
+        with JOB.lock:
+            JOB.state.update(phase="error", error=str(exc))
     except Exception as exc:  # surface anything unexpected in the dashboard
         traceback.print_exc()
         with JOB.lock:
@@ -140,7 +145,7 @@ def clean_pause(value, default):
 
 
 def start_job(raw_keywords, domain, depth=10, reference=None, pause_min=None, pause_max=None,
-              keep_pass=True):
+              keep_pass=True, browser="auto"):
     keywords, seen = [], set()
     for line in raw_keywords.splitlines():
         kw = line.strip()
@@ -153,6 +158,7 @@ def start_job(raw_keywords, domain, depth=10, reference=None, pause_min=None, pa
     pause_min = clean_pause(pause_min, rc.DEFAULTS["min_delay"])
     pause_max = max(clean_pause(pause_max, rc.DEFAULTS["max_delay"]), pause_min)
     keep_pass = keep_pass is not False
+    browser = browser if browser in rc.BROWSERS else "auto"
     reference = clean_reference(reference, keywords) if reference else None
     with JOB.lock:
         if JOB.state["running"]:
@@ -165,10 +171,12 @@ def start_job(raw_keywords, domain, depth=10, reference=None, pause_min=None, pa
     settings["domain"] = rc.clean_domain(domain)
     settings["pause_min"], settings["pause_max"] = pause_min, pause_max
     settings["keep_captcha_pass"] = keep_pass
+    settings["browser"] = browser
     if reference is None:  # typed keywords are remembered; imported ones aren't
         settings["keywords"] = "\n".join(keywords)
     SETTINGS.write_text(json.dumps(settings), encoding="utf-8")
-    threading.Thread(target=worker, args=(keywords, domain, depth, reference, pause_min, pause_max, keep_pass),
+    threading.Thread(target=worker, args=(keywords, domain, depth, reference, pause_min, pause_max, keep_pass,
+                                       browser),
                      daemon=True).start()
     return 200, {"ok": True}
 
@@ -215,6 +223,7 @@ class Handler(BaseHTTPRequestHandler):
             settings = {"keywords": STARTER_KEYWORDS, "domain": "",
                         "pause_min": rc.DEFAULTS["min_delay"], "pause_max": rc.DEFAULTS["max_delay"],
                         "keep_captcha_pass": rc.DEFAULTS["keep_captcha_pass"],
+                        "browser": rc.DEFAULTS["browser"],
                         **read_json(SETTINGS, {})}
             self._send(200, {"history": read_json(HISTORY, {"runs": []}),
                              "job": JOB.snapshot(), "settings": settings,
@@ -263,7 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             code, payload = start_job(str(body.get("keywords", "")), str(body.get("domain", "")),
                                       body.get("depth", 10), body.get("reference"),
                                       body.get("pause_min"), body.get("pause_max"),
-                                      body.get("keep_captcha_pass", True))
+                                      body.get("keep_captcha_pass", True),
+                                      body.get("browser", "auto"))
             self._send(code, payload)
         elif path == "/api/import":
             self._send(*handle_import(body))
