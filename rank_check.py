@@ -17,6 +17,7 @@ destinations. Intended for occasional spot checks, not bulk tracking.
 import argparse
 import html
 import json
+import os
 import random
 import re
 import subprocess
@@ -39,6 +40,23 @@ except ImportError:  # allows --rebuild-dashboard without Playwright installed
 HERE = Path(__file__).resolve().parent
 # In the desktop app's bundled server (PyInstaller), data files sit in _MEIPASS.
 BUNDLE = Path(getattr(sys, "_MEIPASS", HERE))
+
+
+def _user_browsers_dir():
+    """Playwright's usual per-user browser folder."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "ms-playwright"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "ms-playwright"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ms-playwright"
+
+
+# In a frozen build Playwright looks for browsers inside the bundle, which is read-only
+# (and replaced by every update). Point it at the per-user folder instead, where the
+# Safari (WebKit) download goes and stays between updates.
+if getattr(sys, "frozen", False):
+    os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(_user_browsers_dir()))
 TEMPLATE_PATH = BUNDLE / "dashboard_template.html"
 
 # The Paramount Digital tile mark, used as the favicon (also inlined in dashboard_template.html,
