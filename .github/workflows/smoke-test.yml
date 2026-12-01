@@ -1,0 +1,49 @@
+# Downloads a release's Mac apps (Apple Silicon and Intel) and checks they actually run:
+# the bundled server starts, a check can open Chrome and Safari, and the app launches.
+# Runs after every release build; can also be run by hand for an existing tag (Actions >
+# smoke-test > Run workflow). A red run means: don't publish that draft.
+name: smoke-test
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to test, e.g. v0.2.0
+        type: string
+        required: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            arch: aarch64
+          - platform: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
+    permissions:
+      contents: write # needed to read draft releases
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download the app from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" \
+            --pattern "Rank.Checker_*_${{ matrix.arch }}.app.tar.gz" \
+            --pattern "Rank.Checker_*_${{ matrix.arch }}.dmg" --dir dist
+          ls -l dist
+          tar -xzf dist/*.app.tar.gz -C dist
+
+      - name: Smoke test
+        working-directory: dist
+        run: bash ../scripts/smoke-test-mac.sh "Rank Checker.app"

@@ -80,3 +80,12 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           args: ${{ matrix.args }}
+
+  # Checks the Mac apps just added to the draft actually run. Don't publish if this fails.
+  smoke-test:
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/smoke-test.yml
+    with:
+      tag: ${{ github.ref_name }}
